@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Tessere</title>
+<style>
+  :root { --bg:#111827; --card:#1f2937; --txt:#f9fafb; --mut:#9ca3af; --acc:#f59e0b; --red:#ef4444; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--txt);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { display:flex; align-items:center; gap:8px; padding:14px 16px; position:sticky; top:0; background:var(--bg); z-index:2; }
+  header h1 { flex:1; margin:0; font-size:22px; }
+  button { font:inherit; color:inherit; border:0; border-radius:12px; padding:12px 16px; background:var(--card); cursor:pointer; }
+  button.primary { background:var(--acc); color:#111827; font-weight:700; }
+  button.danger { background:var(--red); color:#fff; }
+  button.icon { padding:10px 12px; }
+  #search { margin:0 16px 8px; width:calc(100% - 32px); padding:12px 14px; border-radius:12px; border:0; background:var(--card); color:var(--txt); font:inherit; }
+  #list { list-style:none; margin:0; padding:0 16px 96px; }
+  #list li { margin:0 0 10px; }
+  #list button { width:100%; text-align:left; padding:20px 18px; font-size:19px; font-weight:600; border-left:6px solid var(--acc); }
+  #empty { text-align:center; color:var(--mut); padding:60px 24px; line-height:1.5; }
+  #fab { position:fixed; right:18px; bottom:calc(18px + env(safe-area-inset-bottom)); width:60px; height:60px; border-radius:50%; font-size:32px; padding:0; box-shadow:0 4px 14px #0008; }
+
+  .screen { position:fixed; inset:0; background:var(--bg); overflow:auto; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); z-index:5; display:none; }
+  .screen.on { display:block; }
+  .bar { display:flex; align-items:center; gap:8px; padding:12px 16px; }
+  .bar h2 { flex:1; margin:0; font-size:20px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  #viewBox { background:#fff; color:#000; margin:8px 16px; border-radius:16px; padding:20px 14px; text-align:center; }
+  #viewBox svg { width:100%; height:auto; max-height:46vh; display:block; margin:0 auto; }
+  #viewBox.qr svg { width:70%; }
+  #viewNum { font-size:26px; font-weight:700; letter-spacing:2px; margin-top:14px; word-break:break-all; font-variant-numeric:tabular-nums; }
+  #viewErr { color:#b91c1c; font-size:15px; }
+  .row { display:flex; gap:10px; padding:8px 16px; }
+  .row button { flex:1; }
+
+  form { padding:8px 16px 40px; display:flex; flex-direction:column; gap:14px; }
+  label { display:flex; flex-direction:column; gap:6px; color:var(--mut); font-size:14px; }
+  input,select { padding:14px; border-radius:12px; border:0; background:var(--card); color:var(--txt); font:inherit; font-size:17px; }
+  .inline { display:flex; gap:8px; }
+  .inline input { flex:1; min-width:0; }
+
+  #scanner video { width:100%; max-height:70vh; background:#000; }
+  #scanMsg { text-align:center; padding:12px 16px; color:var(--mut); }
+  small.hint { color:var(--mut); padding:0 16px 24px; display:block; line-height:1.5; }
+</style>
+</head>
+<body>
+
+<!-- LISTA -->
+<header>
+  <h1>Le mie tessere</h1>
+  <button class="icon" id="btnMenu" aria-label="Backup">⋮</button>
+</header>
+<input id="search" type="search" placeholder="Cerca negozio…" autocomplete="off">
+<ul id="list"></ul>
+<div id="empty" hidden>Nessuna tessera.<br>Tocca <b>+</b> per aggiungere la prima.</div>
+<button id="fab" class="primary" aria-label="Aggiungi tessera">+</button>
+
+<!-- DETTAGLIO -->
+<section class="screen" id="view">
+  <div class="bar">
+    <button class="icon" id="viewBack">←</button>
+    <h2 id="viewName"></h2>
+    <button class="icon" id="viewEdit">Modifica</button>
+  </div>
+  <div id="viewBox">
+    <div id="viewCode"></div>
+    <div id="viewErr" hidden></div>
+    <div id="viewNum"></div>
+  </div>
+  <small class="hint">Lo schermo resta acceso finché la tessera è aperta. Alza la luminosità se la cassa fa fatica a leggere.</small>
+</section>
+
+<!-- AGGIUNGI / MODIFICA -->
+<section class="screen" id="edit">
+  <div class="bar">
+    <button class="icon" id="editBack">←</button>
+    <h2 id="editTitle">Nuova tessera</h2>
+  </div>
+  <form id="form" autocomplete="off">
+    <label>Nome del negozio
+      <input id="fName" required maxlength="40" placeholder="es. Coop, Conad, Decathlon">
+    </label>
+    <label>Numero della tessera
+      <div class="inline">
+        <input id="fNum" required inputmode="text" placeholder="Numero sotto il codice a barre">
+        <button type="button" id="btnScan">📷 Scansiona</button>
+      </div>
+    </label>
+    <label>Tipo di codice
+      <select id="fType">
+        <option value="CODE128">Codice a barre standard (Code 128)</option>
+        <option value="EAN13">EAN-13 (13 cifre)</option>
+        <option value="EAN8">EAN-8 (8 cifre)</option>
+        <option value="UPC">UPC-A (12 cifre)</option>
+        <option value="CODE39">Code 39</option>
+        <option value="ITF">ITF (cifre pari)</option>
+        <option value="QR">QR code</option>
+      </select>
+    </label>
+    <button class="primary" type="submit">Salva</button>
+    <button class="danger" type="button" id="btnDelete" hidden>Elimina tessera</button>
+    <small class="hint" style="padding:0">Se non sai il tipo, lascia “Code 128” oppure usa 📷 Scansiona: il tipo viene riconosciuto da solo.</small>
+  </form>
+</section>
+
+<!-- SCANSIONE -->
+<section class="screen" id="scanner">
+  <div class="bar">
+    <button class="icon" id="scanBack">←</button>
+    <h2>Inquadra il codice</h2>
+  </div>
+  <video id="video" playsinline muted></video>
+  <div id="scanMsg">Avvio fotocamera…</div>
+</section>
+
+<!-- BACKUP -->
+<section class="screen" id="backup">
+  <div class="bar">
+    <button class="icon" id="backupBack">←</button>
+    <h2>Backup</h2>
+  </div>
+  <div class="row"><button class="primary" id="btnExport">Salva backup su file</button></div>
+  <div class="row"><button id="btnImport">Ripristina da file</button></div>
+  <input type="file" id="fileImport" accept="application/json,.json" hidden>
+  <small class="hint">Le tessere sono salvate solo su questo telefono. Se cancelli i dati del browser o disinstalli l’app, spariscono: ogni tanto fai un backup e tienilo al sicuro (es. nel tuo Nextcloud).</small>
+</section>
+
+<script src="jsbarcode.min.js"></script>
+<script src="qrcode.js"></script>
+<script>
+(function () {
+  'use strict';
+  var KEY = 'tessere.v1';
+  var $ = function (id) { return document.getElementById(id); };
+  var cards = [];
+  var editingId = null;
+  var wakeLock = null;
+
+  /* ---------- archivio locale ---------- */
+  function load() {
+    try { cards = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { cards = []; }
+    if (!Array.isArray(cards)) cards = [];
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(cards)); }
+    catch (e) { alert('Impossibile salvare: spazio o permessi del browser.'); }
+  }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+
+  /* ---------- schermate ---------- */
+  var stack = [];
+  function show(id) {
+    $(id).classList.add('on');
+    stack.push(id);
+    history.pushState({ d: stack.length }, '');
+  }
+  function back() { if (stack.length) history.back(); }
+  function backAll() { if (stack.length) history.go(-stack.length); }
+  window.addEventListener('popstate', function (e) {
+    var target = (e.state && e.state.d) || 0;
+    while (stack.length > target) {
+      var id = stack.pop();
+      $(id).classList.remove('on');
+      if (id === 'view') releaseAwake();
+      if (id === 'scanner') stopCamera();
+    }
+  });
+
+  /* ---------- lista ---------- */
+  function renderList() {
+    var q = $('search').value.trim().toLowerCase();
+    var ul = $('list');
+    ul.innerHTML = '';
+    var sorted = cards.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'it'); });
+    var shown = sorted.filter(function (c) { return c.name.toLowerCase().indexOf(q) !== -1; });
+    shown.forEach(function (c) {
+      var li = document.createElement('li');
+      var b = document.createElement('button');
+      b.textContent = c.name;               // solo il nome: nessun codice in lista
+      b.onclick = function () { openCard(c.id); };
+      li.appendChild(b);
+      ul.appendChild(li);
+    });
+    $('empty').hidden = cards.length > 0;
+    $('search').hidden = cards.length < 6;
+  }
+
+  /* ---------- disegno del codice ---------- */
+  function drawCode(card, container) {
+    container.innerHTML = '';
+    var box = $('viewBox');
+    box.classList.toggle('qr', card.type === 'QR');
+    $('viewErr').hidden = true;
+    try {
+      if (card.type === 'QR') {
+        var qr = qrcode(0, 'M');
+        qr.addData(card.number);
+        qr.make();
+        container.innerHTML = qr.createSvgTag({ scalable: true, margin: 2, cellSize: 8 });
+      } else {
+        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        container.appendChild(svg);
+        JsBarcode(svg, card.number, {
+          format: card.type, width: 3, height: 140, margin: 8,
+          displayValue: false, background: '#ffffff', lineColor: '#000000'
+        });
+        var w = svg.getAttribute('width'), h = svg.getAttribute('height');
+        if (w && h && !svg.getAttribute('viewBox')) svg.setAttribute('viewBox', '0 0 ' + parseInt(w, 10) + ' ' + parseInt(h, 10));
+        svg.removeAttribute('width'); svg.removeAttribute('height');
+        svg.removeAttribute('style');
+      }
+    } catch (e) {
+      // numero non valido per il tipo scelto: ripiego su Code 128
+      if (card.type !== 'CODE128' && card.type !== 'QR') {
+        drawCode({ type: 'CODE128', number: card.number }, container);
+        $('viewErr').textContent = 'Il numero non è valido per il tipo scelto: mostrato come Code 128.';
+        $('viewErr').hidden = false;
+      } else {
+        container.innerHTML = '';
+        $('viewErr').textContent = 'Impossibile generare il codice.';
+        $('viewErr').hidden = false;
+      }
+    }
+  }
+
+  /* ---------- dettaglio ---------- */
+  function openCard(id) {
+    var c = cards.find(function (x) { return x.id === id; });
+    if (!c) return;
+    editingId = id;
+    $('viewName').textContent = c.name;
+    $('viewNum').textContent = c.number;
+    drawCode(c, $('viewCode'));
+    show('view');
+    keepAwake();
+  }
+  function keepAwake() {
+    if ('wakeLock' in navigator) {
+      navigator.wakeLock.request('screen').then(function (l) { wakeLock = l; }).catch(function () {});
+    }
+  }
+  function releaseAwake() { if (wakeLock) { wakeLock.release().catch(function () {}); wakeLock = null; } }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && $('view').classList.contains('on')) keepAwake();
+  });
+
+  /* ---------- aggiungi / modifica ---------- */
+  function openEdit(id) {
+    editingId = id || null;
+    var c = id ? cards.find(function (x) { return x.id === id; }) : null;
+    $('editTitle').textContent = c ? 'Modifica tessera' : 'Nuova tessera';
+    $('fName').value = c ? c.name : '';
+    $('fNum').value = c ? c.number : '';
+    $('fType').value = c ? c.type : 'CODE128';
+    $('btnDelete').hidden = !c;
+    show('edit');
+    if (!c) $('fName').focus();
+  }
+  $('form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var name = $('fName').value.trim();
+    var number = $('fNum').value.trim();
+    var type = $('fType').value;
+    if (!name || !number) return;
+    if (editingId) {
+      var c = cards.find(function (x) { return x.id === editingId; });
+      if (c) { c.name = name; c.number = number; c.type = type; }
+    } else {
+      cards.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name, number: number, type: type });
+    }
+    save(); renderList();
+    backAll();
+  });
+  $('btnDelete').onclick = function () {
+    if (!editingId) return;
+    if (!confirm('Eliminare questa tessera?')) return;
+    cards = cards.filter(function (x) { return x.id !== editingId; });
+    save(); renderList();
+    backAll();
+  };
+
+  /* ---------- scansione con fotocamera ---------- */
+  var stream = null, scanning = false;
+  var FORMAT_MAP = { ean_13: 'EAN13', ean_8: 'EAN8', upc_a: 'UPC', code_128: 'CODE128', code_39: 'CODE39', itf: 'ITF', qr_code: 'QR' };
+  function stopCamera() {
+    scanning = false;
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    $('video').srcObject = null;
+  }
+  function stopScan() { stopCamera(); back(); }
+  function startScan() {
+    if (!('BarcodeDetector' in window)) {
+      alert('Questo browser non supporta la scansione. Scrivi il numero a mano (Chrome su Android di solito la supporta).');
+      return;
+    }
+    show('scanner');
+    $('scanMsg').textContent = 'Avvio fotocamera…';
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+      .then(function (s) {
+        stream = s;
+        var v = $('video');
+        v.srcObject = s;
+        return v.play();
+      })
+      .then(function () {
+        $('scanMsg').textContent = 'Inquadra il codice a barre della tessera';
+        var det = new BarcodeDetector({ formats: Object.keys(FORMAT_MAP) });
+        scanning = true;
+        (function tick() {
+          if (!scanning) return;
+          det.detect($('video')).then(function (res) {
+            if (res && res.length) {
+              var r = res[0];
+              $('fNum').value = r.rawValue;
+              if (FORMAT_MAP[r.format]) $('fType').value = FORMAT_MAP[r.format];
+              if (navigator.vibrate) navigator.vibrate(60);
+              stopScan();
+            } else { setTimeout(tick, 150); }
+          }).catch(function () { setTimeout(tick, 300); });
+        })();
+      })
+      .catch(function () {
+        stopScan();
+        alert('Impossibile usare la fotocamera. Controlla di aver dato il permesso.');
+      });
+  }
+
+  /* ---------- backup ---------- */
+  $('btnExport').onclick = function () {
+    var blob = new Blob([JSON.stringify({ app: 'tessere', version: 1, cards: cards }, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'tessere-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+  };
+  $('btnImport').onclick = function () { $('fileImport').click(); };
+  $('fileImport').onchange = function (e) {
+    var f = e.target.files[0];
+    if (!f) return;
+    var r = new FileReader();
+    r.onload = function () {
+      try {
+        var d = JSON.parse(r.result);
+        var list = Array.isArray(d) ? d : d.cards;
+        if (!Array.isArray(list)) throw new Error();
+        var added = 0;
+        list.forEach(function (c) {
+          if (!c || !c.name || !c.number) return;
+          var dup = cards.some(function (x) { return x.name === c.name && x.number === c.number; });
+          if (dup) return;
+          cards.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: String(c.name), number: String(c.number), type: c.type || 'CODE128' });
+          added++;
+        });
+        save(); renderList();
+        alert('Importate ' + added + ' tessere.');
+        back();
+      } catch (err) { alert('File non valido.'); }
+      e.target.value = '';
+    };
+    r.readAsText(f);
+  };
+
+  /* ---------- collegamenti ---------- */
+  $('fab').onclick = function () { openEdit(null); };
+  $('viewBack').onclick = back;
+  $('viewEdit').onclick = function () { openEdit(editingId); };
+  $('editBack').onclick = back;
+  $('btnScan').onclick = startScan;
+  $('scanBack').onclick = stopScan;
+  $('btnMenu').onclick = function () { show('backup'); };
+  $('backupBack').onclick = back;
+  $('search').addEventListener('input', renderList);
+
+  // tasto "indietro" di Android: chiude la schermata aperta invece di uscire
+  history.replaceState({ d: 0 }, '');
+
+  load(); renderList();
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+  }
+})();
+</script>
+</body>
+</html>
