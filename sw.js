@@ -1,4 +1,4 @@
-const CACHE = 'tessere-v1';
+const CACHE = 'tessere-v2';
 const FILES = ['./', 'index.html', 'manifest.json', 'jsbarcode.min.js', 'qrcode.js',
   'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 

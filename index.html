@@ -24,6 +24,11 @@
   #list { list-style:none; margin:0; padding:0 16px 96px; }
   #list li { margin:0 0 10px; }
   #list button { width:100%; text-align:left; padding:20px 18px; font-size:19px; font-weight:600; border-left:6px solid var(--acc); }
+  #list li.ord { display:flex; align-items:center; background:var(--card); border-radius:12px; border-left:6px solid var(--acc);
+    padding:0 4px 0 16px; position:relative; transition:transform .15s; }
+  #list li.ord .nm { flex:1; font-size:19px; font-weight:600; padding:20px 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #list li.ord .hd { padding:18px 18px; font-size:28px; line-height:1; color:var(--mut); touch-action:none; user-select:none; -webkit-user-select:none; cursor:grab; }
+  #list li.ord.drag { transition:none; z-index:3; background:#374151; box-shadow:0 6px 18px #000a; }
   #empty { text-align:center; color:var(--mut); padding:60px 24px; line-height:1.5; }
   #fab { position:fixed; right:18px; bottom:calc(18px + env(safe-area-inset-bottom)); width:60px; height:60px; border-radius:50%; font-size:32px; padding:0; box-shadow:0 4px 14px #0008; }
 
@@ -56,6 +61,7 @@
 <!-- LISTA -->
 <header>
   <h1>Le mie tessere</h1>
+  <button class="icon" id="btnOrder" aria-label="Riordina le tessere" hidden>Ordina</button>
   <button class="icon" id="btnMenu" aria-label="Backup">⋮</button>
 </header>
 <input id="search" type="search" placeholder="Cerca negozio…" autocomplete="off">
@@ -175,23 +181,100 @@
   });
 
   /* ---------- lista ---------- */
+  var reorder = false;
   function renderList() {
     var q = $('search').value.trim().toLowerCase();
     var ul = $('list');
     ul.innerHTML = '';
-    var sorted = cards.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'it'); });
-    var shown = sorted.filter(function (c) { return c.name.toLowerCase().indexOf(q) !== -1; });
+    // l'ordine è quello scelto dall'utente (ordine dell'archivio)
+    var shown = reorder ? cards.slice() : cards.filter(function (c) { return c.name.toLowerCase().indexOf(q) !== -1; });
     shown.forEach(function (c) {
       var li = document.createElement('li');
-      var b = document.createElement('button');
-      b.textContent = c.name;               // solo il nome: nessun codice in lista
-      b.onclick = function () { openCard(c.id); };
-      li.appendChild(b);
+      li.dataset.id = c.id;
+      if (reorder) {
+        li.className = 'ord';
+        var nm = document.createElement('div');
+        nm.className = 'nm';
+        nm.textContent = c.name;
+        var hd = document.createElement('div');
+        hd.className = 'hd';
+        hd.textContent = '≡';
+        hd.setAttribute('aria-label', 'Trascina per spostare ' + c.name);
+        li.appendChild(nm); li.appendChild(hd);
+      } else {
+        var b = document.createElement('button');
+        b.textContent = c.name;               // solo il nome: nessun codice in lista
+        b.onclick = function () { openCard(c.id); };
+        li.appendChild(b);
+      }
       ul.appendChild(li);
     });
     $('empty').hidden = cards.length > 0;
-    $('search').hidden = cards.length < 6;
+    $('search').hidden = reorder || cards.length < 6;
+    $('fab').hidden = reorder;
+    $('btnMenu').hidden = reorder;
+    $('btnOrder').hidden = cards.length < 2;
+    $('btnOrder').textContent = reorder ? 'Fine' : 'Ordina';
+    $('btnOrder').className = reorder ? 'icon primary' : 'icon';
   }
+
+  /* ---------- riordino con trascinamento ---------- */
+  var drag = null;
+  function dragUpdate() {
+    if (!drag) return;
+    var dy = (drag.y - drag.startY) + (window.scrollY - drag.startScroll);
+    drag.li.style.transform = 'translateY(' + dy + 'px)';
+    var n = drag.lis.length;
+    var to = Math.max(0, Math.min(n - 1, Math.round(drag.from + dy / drag.step)));
+    drag.to = to;
+    drag.lis.forEach(function (li, j) {
+      if (li === drag.li) return;
+      var sh = 0;
+      if (drag.from < to && j > drag.from && j <= to) sh = -drag.step;
+      if (drag.from > to && j >= to && j < drag.from) sh = drag.step;
+      li.style.transform = sh ? 'translateY(' + sh + 'px)' : '';
+    });
+  }
+  function dragEnd() {
+    if (!drag) return;
+    clearInterval(drag.timer);
+    var d = drag; drag = null;
+    if (d.to !== d.from) {
+      var moved = cards.splice(d.from, 1)[0];
+      cards.splice(d.to, 0, moved);
+      save();
+    }
+    renderList();
+  }
+  $('list').addEventListener('pointerdown', function (e) {
+    if (!reorder || drag) return;
+    var h = e.target.closest ? e.target.closest('.hd') : null;
+    if (!h) return;
+    var li = h.parentNode;
+    var lis = [].slice.call($('list').children);
+    var from = lis.indexOf(li);
+    var step = lis.length > 1 ? Math.abs(lis[1].offsetTop - lis[0].offsetTop) : li.offsetHeight + 10;
+    if (!step) step = li.offsetHeight + 10;
+    e.preventDefault();
+    try { h.setPointerCapture(e.pointerId); } catch (x) {}
+    li.classList.add('drag');
+    drag = { li: li, lis: lis, from: from, to: from, step: step, y: e.clientY, startY: e.clientY, startScroll: window.scrollY, timer: null };
+    // scorrimento automatico vicino ai bordi dello schermo
+    drag.timer = setInterval(function () {
+      if (!drag) return;
+      if (drag.y < 100) window.scrollBy(0, -10);
+      else if (drag.y > window.innerHeight - 100) window.scrollBy(0, 10);
+      dragUpdate();
+    }, 16);
+  });
+  $('list').addEventListener('pointermove', function (e) {
+    if (!drag) return;
+    drag.y = e.clientY;
+    dragUpdate();
+  });
+  $('list').addEventListener('pointerup', dragEnd);
+  $('list').addEventListener('pointercancel', dragEnd);
+  $('btnOrder').onclick = function () { reorder = !reorder; renderList(); };
 
   /* ---------- disegno del codice ---------- */
   function drawCode(card, container) {
